@@ -84,12 +84,12 @@ with LanguageModel.from_pretrained("models") as model:
     print(result.text)
 ```
 
-**SDK/API defaults vs. recommended sampling:** When generation parameters are omitted, both the Python SDK and OpenAI HTTP API use universal greedy defaults (`do_sample=False`, `temperature=1.0`, `top_p=1.0`, `top_k=0`, `repetition_penalty=1.0`, `presence_penalty=0.0`, `max_new_tokens=None`). Official Qwen3-VL-2B-Instruct recommended presets (source: `Qwen/Qwen3-VL-2B-Instruct` `README.md` *Generation Hyperparameters* + `generation_config.json`, recorded in `models.json` under `recommended_generation`) are explicitly applied across the Web UI (automatically switching between **VL** and **Text-only** by active session modality), GStreamer plugin/demos (**VL** default), and runnable examples:
+Omitting sampling parameters defaults to greedy decoding. Recommended sampling profiles (from `models.json`):
 
-| Mode | `do_sample` | `temperature` | `top_p` | `top_k` | `repetition_penalty` | `presence_penalty` |
-| --- | --- | --- | --- | --- | --- | --- |
-| Vision-Language (VL, `default`) | `True` | `0.7` | `0.8` | `20` | `1.0` | `1.5` |
-| Text-only (`text`) | `True` | `1.0` | `1.0` | `40` | `1.0` | `2.0` |
+| Mode | `do_sample` | `temperature` | `top_p` | `top_k` | `presence_penalty` |
+| --- | --- | --- | --- | --- | --- |
+| Vision-Language (VL) | `True` | `0.7` | `0.8` | `20` | `1.5` |
+| Text-only | `True` | `1.0` | `1.0` | `40` | `2.0` |
 
 More in the [Python API](sdk/PYTHON_API.md), [Video options](docs/VIDEO_OPTIONS.md), and [examples](examples/README.md).
 
