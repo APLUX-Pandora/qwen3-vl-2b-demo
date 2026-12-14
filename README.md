@@ -51,7 +51,7 @@ Three complementary Web Demos are included (see [demo/README.md](demo/README.md)
    ```bash
    bash demo/gstreamer/run.sh --model models --port 8081 --rtsp-port 8554
    ```
-3. **GStreamer Live HUD Dashboard Web Demo** (independent 1–4 stream dashboard with real-time per-stream FPS / tok/s / TTFT, dynamic CPU bars, and memory sparklines hardware-composited directly into `1920×1080 @ 25 fps` RTSP):
+3. **GStreamer Live HUD Dashboard Web Demo** (independent 1–8 stream dashboard with real-time per-stream FPS / tok/s / TTFT, dynamic CPU bars, and memory sparklines hardware-composited directly into `1920×1080 @ 25 fps` RTSP):
    ```bash
    bash demo/gstreamer-hud/run.sh --model models --port 8082 --rtsp-port 8554
    ```
@@ -73,10 +73,23 @@ with LanguageModel.from_pretrained("models") as model:
             ],
         }],
         max_new_tokens=64,
+        do_sample=True,
+        temperature=0.7,
+        top_p=0.8,
+        top_k=20,
+        repetition_penalty=1.0,
+        presence_penalty=1.5,
         video_options={"sampling": "fps", "fps": 1.0, "max_frames": 8},
     )
     print(result.text)
 ```
+
+**SDK/API defaults vs. recommended sampling:** When generation parameters are omitted, both the Python SDK and OpenAI HTTP API use universal greedy defaults (`do_sample=False`, `temperature=1.0`, `top_p=1.0`, `top_k=0`, `repetition_penalty=1.0`, `presence_penalty=0.0`, `max_new_tokens=None`). Official Qwen3-VL-2B-Instruct recommended presets (source: `Qwen/Qwen3-VL-2B-Instruct` `README.md` *Generation Hyperparameters* + `generation_config.json`, recorded in `models.json` under `recommended_generation`) are explicitly applied across the Web UI (automatically switching between **VL** and **Text-only** by active session modality), GStreamer plugin/demos (**VL** default), and runnable examples:
+
+| Mode | `do_sample` | `temperature` | `top_p` | `top_k` | `repetition_penalty` | `presence_penalty` |
+| --- | --- | --- | --- | --- | --- | --- |
+| Vision-Language (VL, `default`) | `True` | `0.7` | `0.8` | `20` | `1.0` | `1.5` |
+| Text-only (`text`) | `True` | `1.0` | `1.0` | `40` | `1.0` | `2.0` |
 
 More in the [Python API](sdk/PYTHON_API.md), [Video options](docs/VIDEO_OPTIONS.md), and [examples](examples/README.md).
 
@@ -114,7 +127,14 @@ resp = client.chat.completions.create(
         ],
     }],
     max_tokens=64,
-    extra_body={"video_options": {"sampling": "fps", "fps": 1.0, "max_frames": 8}},
+    temperature=0.7,
+    top_p=0.8,
+    presence_penalty=1.5,
+    extra_body={
+        "top_k": 20,
+        "repetition_penalty": 1.0,
+        "video_options": {"sampling": "fps", "fps": 1.0, "max_frames": 8},
+    },
 )
 print(resp.choices[0].message.content)
 ```

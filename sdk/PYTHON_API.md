@@ -9,7 +9,16 @@ from pandora_qwen3_vl import LanguageModel
 
 with LanguageModel.from_pretrained("models", max_concurrency=1, async_init=False) as model:
     messages = [{"role": "user", "content": "What is the capital of France?"}]
-    result = model.generate(messages, max_new_tokens=64, do_sample=False)
+    result = model.generate(
+        messages,
+        max_new_tokens=64,
+        do_sample=True,
+        temperature=1.0,
+        top_p=1.0,
+        top_k=40,
+        repetition_penalty=1.0,
+        presence_penalty=2.0,
+    )
     print(result.text)
 ```
 
@@ -36,7 +45,13 @@ LanguageModel.from_pretrained(
 
 ### Generation parameters
 
-Follows universal Pandora LM defaults: greedy (`do_sample=False`), `temperature=1.0`, `top_p=1.0`, `top_k=0`, `repetition_penalty=1.0`, `seed=42`, unlimited output length (`max_new_tokens=None`). Supports `do_sample`, `temperature`, `top_p`, `top_k`, `repetition_penalty`, `presence_penalty`, `frequency_penalty`, `seed`, `max_new_tokens`.
+- **SDK defaults (when omitted or `None`)**: Universal Pandora LM greedy defaults — `do_sample=False`, `temperature=1.0`, `top_p=1.0`, `top_k=0`, `repetition_penalty=1.0`, `presence_penalty=0.0`, `frequency_penalty=0.0`, `seed=42`, and unlimited output length (`max_new_tokens=None`). Passing explicit `temperature`, `top_p`, or `top_k` without `do_sample=True` raises `InputError`. Supported parameters: `do_sample`, `temperature`, `top_p`, `top_k`, `repetition_penalty`, `presence_penalty`, `frequency_penalty`, `seed`, `max_new_tokens`.
+- **Official recommended sampling (Qwen3-VL-2B-Instruct)**: Source: `Qwen/Qwen3-VL-2B-Instruct` `README.md` (*Generation Hyperparameters*) + `generation_config.json` (recorded in `models.json` under `recommended_generation`). Pass these explicitly in your application — multimodal (image/video) examples and GStreamer demos use the **VL** (`default`) preset, pure-text examples use the **Text-only** (`text`) preset, and the Web UI switches between them automatically by active session modality:
+
+| Mode | `do_sample` | `temperature` | `top_p` | `top_k` | `repetition_penalty` | `presence_penalty` |
+| --- | --- | --- | --- | --- | --- | --- |
+| Vision-Language (VL, `default`) | `True` | `0.7` | `0.8` | `20` | `1.0` | `1.5` |
+| Text-only (`text`) | `True` | `1.0` | `1.0` | `40` | `1.0` | `2.0` |
 
 ### System prompt
 

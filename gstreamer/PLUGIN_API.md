@@ -8,6 +8,7 @@
 - **Caps**: `video/x-raw(memory:GBM), format=(string)NV12; video/x-raw, format=(string){ NV12, RGB, BGR }`
 - **Hardware NV12 Fast Path**: Connects directly after `qtic2vdec` with zero software FFmpeg decode. Do **not** insert `videoconvert ! video/x-raw,format=RGB` before `pandoraqwen3vl`.
 - **Overlay Metadata**: Attaches `GstVideoRegionOfInterestMeta` with `PandoraVlmText` structure directly onto passing NV12 frames for `pandoraoverlay`.
+- **Default Sampling**: Uses Qwen3-VL-2B's official Vision-Language (VL) recommended sampling (`do_sample=true`, `temperature=0.7`, `top_p=0.8`, `top_k=20`, `repetition_penalty=1.0`, `presence_penalty=1.5`) by default to maintain answer quality and prevent repetition.
 
 ## 2. Properties (`gst-inspect-1.0 pandoraqwen3vl`)
 
@@ -19,6 +20,7 @@
 | `max-concurrency` | uint | `2` | `1–8` | Launch | Concurrent KV slots shared across streams |
 | `performance-mode` | string | `"burst"` | `burst` / `sustained_high_performance` / `high_performance` / `balanced` / `low_balanced` / `high_power_saver` / `power_saver` / `low_power_saver` / `extreme_power_saver` / `system_settings` | Launch | QNN NPU performance profile |
 | `priority` | string | `"normal"` | `low` / `normal` / `normal_high` / `high` | Launch | QNN NPU priority |
+| `device-id` | uint | `0` | `0+` | Launch | Target NPU device ID (`0` by default; `0` or `1` on dual-NPU QCS9075/IQ9) |
 | `async-init` | boolean | `true` | `true`/`false` | Launch | Enable Genie async context initialization |
 | `trigger-mode` | string | `"external"` | `external` / `periodic` / `both` | Live | Trigger source policy (`IDLE` runs 0% NPU) |
 | `trigger-socket` | string | `""` | Unix socket path | Launch | Unix Domain Socket path for cross-process YOLO/app triggers |

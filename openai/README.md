@@ -76,6 +76,13 @@ Open the printed `https://<device-ip>:7860/?token=…` address on your computer 
 The Web UI supports text, image, and video Q&A with built-in examples covering all three modalities and offline Markdown rendering.
 `--max-tokens N` sets the longest reply on the page (`--max-tokens 0` is unlimited, the default).
 
+**API defaults vs. recommended sampling:** Omitting sampling parameters in HTTP requests uses universal greedy defaults (`do_sample=False`, unlimited output length). Official Qwen3-VL-2B-Instruct recommended presets (source: `Qwen/Qwen3-VL-2B-Instruct` `README.md` *Generation Hyperparameters* + `generation_config.json`, recorded in `models.json` under `recommended_generation`) are configured in `serve.py` (`WebConfig` VL base + `text_generation` preset) so the Web UI automatically switches between **VL** and **Text-only** presets by active session modality; pure-text examples pass the **Text-only** preset and image/video examples pass the **VL** preset:
+
+| Mode | `do_sample` (API) | `temperature` | `top_p` | `top_k` | `repetition_penalty` | `presence_penalty` |
+| --- | --- | --- | --- | --- | --- | --- |
+| Vision-Language (VL, `default`) | enabled (`temperature > 0`) | `0.7` | `0.8` | `20` | `1.0` | `1.5` |
+| Text-only (`text`) | enabled (`temperature > 0`) | `1.0` | `1.0` | `40` | `1.0` | `2.0` |
+
 ## Call it from another machine
 
 Start the server with an API key of your choice in a file:
