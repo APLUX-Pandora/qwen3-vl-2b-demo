@@ -45,6 +45,7 @@ Run them the same way as `01_text_chat.py`.
 | [python/04_video_chat.py](examples/python/04_video_chat.py) | Upload MP4 via `/v1/files`, stream video Q&A, explicit `video_options` time slicing, and unsupported option 400 check |
 | [python/05_multi_turn.py](examples/python/05_multi_turn.py) | Multi-turn video conversation with server-side KV persistence, `/context` inspection, and `/reset` |
 | [python/06_concurrency.py](examples/python/06_concurrency.py) | Concurrent text and video conversations (start server with `--max-concurrency 4`) |
+| [python/07_tool_calling.py](examples/python/07_tool_calling.py) | Two-turn tool calling (`tools` + `role="tool"`) and `response_format=json_schema` structured output |
 | [curl/text_chat.sh](examples/curl/text_chat.sh) | Text chat with curl |
 
 ## Video input & `video_options`
@@ -63,6 +64,32 @@ Pass optional `video_options` in the request body (identical schema & defaults t
 
 Unsupported keys (such as `target_canvases`) return `HTTP 400 unsupported_parameter`.
 See [Video Preprocessing Options (`VIDEO_OPTIONS.md`)](../docs/VIDEO_OPTIONS.md) for full parameter ranges.
+
+## Tool calling & structured output
+
+`/v1/chat/completions` and `/v1/responses` support OpenAI-compatible `tools`, `tool_choice` (`"auto"`, `"none"`, `"required"`, or a specific function), `parallel_tool_calls`, `role="tool"` follow-up turns, and grammar-constrained `response_format` (`text`, `json_object`, `json_schema`) in both non-streaming and streaming SSE modes.
+
+Run the counterpart example:
+
+```bash
+python openai/examples/python/07_tool_calling.py
+```
+
+Example output:
+
+```text
+=== 1. Two-turn Tool Calling ===
+Round 1 finish_reason: tool_calls
+Tool call: get_weather({"city":"Beijing"}) [id=call_90a1b2c30001]
+Round 2 answer: The weather in Beijing right now is sunny with a temperature of 18°C.
+
+=== 2. Structured Output (response_format=json_schema) ===
+JSON output: {
+  "city": "Beijing",
+  "sunny": true,
+  "temp_c": 18
+}
+```
 
 ## Save and load a conversation
 
