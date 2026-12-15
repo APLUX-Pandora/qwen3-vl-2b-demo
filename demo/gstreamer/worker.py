@@ -579,17 +579,38 @@ def make_feeder(source: str, analysis_appsrc, display_appsrc=None, delay_seconds
     return DualBranchH264Feeder(source, analysis_appsrc, display_appsrc, delay_seconds, on_analysis_tick, on_display_tick, on_warmup_end, phase_delay_s=phase_delay_s)
 
 
+def _pick_h264_dec():
+    if Gst.ElementFactory.find("qtic2vdec"):
+        return "qtic2vdec"
+    if Gst.ElementFactory.find("v4l2h264dec"):
+        return "v4l2h264dec"
+    return "avdec_h264"
+
+
 def make_encoder_chain(pipe, suffix, bitrate, broadcaster):
     q = Gst.ElementFactory.make("queue", f"q_enc_{suffix}")
     q.set_property("max-size-buffers", 8)
-    enc = Gst.ElementFactory.make("qtic2venc", f"enc_{suffix}")
-    enc.set_property("control-rate", 2)
-    enc.set_property("target-bitrate", bitrate)
-    enc.set_property("idr-interval", 25)      # 1 IDR/sec for razor-sharp HD; late-join locks via cached IDR + force_key_unit
-    try:
-        enc.set_property("b-frames", 0)       # Zero encoder B-frames for smooth low-latency RTSP playback
-    except Exception:
-        pass
+    if Gst.ElementFactory.find("qtic2venc"):
+        enc = Gst.ElementFactory.make("qtic2venc", f"enc_{suffix}")
+        enc.set_property("control-rate", 2)
+        enc.set_property("target-bitrate", bitrate)
+        enc.set_property("idr-interval", 25)      # 1 IDR/sec for razor-sharp HD; late-join locks via cached IDR + force_key_unit
+        try:
+            enc.set_property("b-frames", 0)       # Zero encoder B-frames for smooth low-latency RTSP playback
+        except Exception:
+            pass
+    elif Gst.ElementFactory.find("v4l2h264enc"):
+        enc = Gst.ElementFactory.make("v4l2h264enc", f"enc_{suffix}")
+        try:
+            enc.set_property("extra-controls", Gst.Structure.new_from_string(f"controls,video_bitrate={bitrate}"))
+        except Exception:
+            pass
+    else:
+        enc = Gst.ElementFactory.make("x264enc", f"enc_{suffix}")
+        enc.set_property("tune", "zerolatency")
+        enc.set_property("bitrate", max(500, bitrate // 1000))
+        enc.set_property("key-int-max", 25)
+        enc.set_property("bframes", 0)
     p = Gst.ElementFactory.make("h264parse", f"p_enc_{suffix}")
     p.set_property("config-interval", -1)
     c = Gst.ElementFactory.make("capsfilter", f"c_enc_{suffix}")
@@ -720,15 +741,18 @@ def build_and_run(cfg):
     zoom_idx = 0
     if num_streams > 1:
         comp = Gst.ElementFactory.make("qtivcomposer", "comp")
-        if comp is not None:
+        use_qti = comp is not None
+        if use_qti:
             try:
                 comp.set_property("engine", "fcv")
             except Exception:
                 pass
+            comp_caps_str = f"video/x-raw(memory:GBM),format=NV12,width={ov_w},height={ov_h}"
         else:
             comp = Gst.ElementFactory.make("compositor", "comp")
+            comp_caps_str = f"video/x-raw,format=NV12,width={ov_w},height={ov_h}"
         comp_caps = Gst.ElementFactory.make("capsfilter", "comp_caps")
-        comp_caps.set_property("caps", Gst.Caps.from_string(f"video/x-raw(memory:GBM),format=NV12,width={ov_w},height={ov_h}"))
+        comp_caps.set_property("caps", Gst.Caps.from_string(comp_caps_str))
         pipe.add(comp); pipe.add(comp_caps)
         q_ov_enc = make_encoder_chain(pipe, "ov", 8000000, b_ov)
         assert comp.link(comp_caps) and comp_caps.link(q_ov_enc)
@@ -911,7 +935,7 @@ def build_and_run(cfg):
             parse.set_property("config-interval", -1)
             caps_h = Gst.ElementFactory.make("capsfilter", f"capsh{i}")
             caps_h.set_property("caps", Gst.Caps.from_string("video/x-h264,stream-format=byte-stream,alignment=au"))
-            dec = Gst.ElementFactory.make("qtic2vdec", f"dec{i}")
+            dec = Gst.ElementFactory.make(_pick_h264_dec(), f"dec{i}")
             q1 = Gst.ElementFactory.make("queue", f"q1_{i}"); q1.set_property("max-size-buffers", 2)
             q2 = Gst.ElementFactory.make("queue", f"q2_{i}"); q2.set_property("max-size-buffers", 2)
             q3 = Gst.ElementFactory.make("queue", f"q3_{i}"); q3.set_property("max-size-buffers", 2)
@@ -989,7 +1013,7 @@ def build_and_run(cfg):
                 f_ana = Gst.ElementFactory.make("fakesink", f"ana_fake{i}")
                 f_ana.set_property("sync", False)
                 pipe.add(f_ana)
-                dec_ana = Gst.ElementFactory.make("qtic2vdec", f"ana_dec{i}")
+                dec_ana = Gst.ElementFactory.make(_pick_h264_dec(), f"ana_dec{i}")
                 pipe.add(dec_ana)
                 assert c_ana.link(dec_ana) and dec_ana.link(q_ana)
                 assert q_ana.get_static_pad("src").link(vsink) == Gst.PadLinkReturn.OK
@@ -1003,7 +1027,7 @@ def build_and_run(cfg):
                 p_disp.set_property("config-interval", -1)
                 c_disp = Gst.ElementFactory.make("capsfilter", f"disp_c{i}")
                 c_disp.set_property("caps", Gst.Caps.from_string("video/x-h264,stream-format=byte-stream,alignment=au"))
-                dec_disp = Gst.ElementFactory.make("qtic2vdec", f"disp_dec{i}")
+                dec_disp = Gst.ElementFactory.make(_pick_h264_dec(), f"disp_dec{i}")
                 q_disp = Gst.ElementFactory.make("queue", f"disp_q{i}"); q_disp.set_property("max-size-buffers", 2)
                 for e in (asrc_disp, p_disp, c_disp, dec_disp, q_disp):
                     pipe.add(e)
@@ -1016,7 +1040,7 @@ def build_and_run(cfg):
                 )
             else:
                 asrc_disp = None
-                dec = Gst.ElementFactory.make("qtic2vdec", f"dec{i}")
+                dec = Gst.ElementFactory.make(_pick_h264_dec(), f"dec{i}")
                 q_ov = Gst.ElementFactory.make("queue", f"q_ov{i}"); q_ov.set_property("max-size-buffers", 2)
                 pipe.add(dec); pipe.add(q_ov)
                 assert c_ana.link(dec) and dec.link(q_ana)

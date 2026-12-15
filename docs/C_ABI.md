@@ -27,7 +27,7 @@ qwen3_vl_model_open -> qwen3_vl_cache_create -> qwen3_vl_request_submit -> qwen3
 
 | Function | Purpose | Returns |
 | --- | --- | --- |
-| `qwen3_vl_model_open(model_dir, options_json, &model)` | Open model with default Runtime (`max_concurrency`, `async_init`, `video_decode_workers`) | `qwen3_vl_status_t` |
+| `qwen3_vl_model_open(model_dir, options_json, &model)` | Open model with default Runtime (`max_concurrency`, `async_init` default `true`, `video_decode_workers`) | `qwen3_vl_status_t` |
 | `qwen3_vl_model_open_with_runtime(model_dir, options_json, runtime, &model)` | Open model bound to an explicit `pandora_runtime_t*` handle (or `NULL` for default) | `qwen3_vl_status_t` |
 | `qwen3_vl_last_error()` | Return thread-local diagnostic message for the last failed call | `const char*` |
 | `qwen3_vl_model_query(model, &caps_json)` | Query capabilities JSON (`video_preprocessing`, `max_concurrency`, `cache_snapshot`) | `qwen3_vl_status_t` |

@@ -7,7 +7,7 @@
 ```python
 from pandora_qwen3_vl import LanguageModel
 
-with LanguageModel.from_pretrained("models", max_concurrency=1, async_init=False) as model:
+with LanguageModel.from_pretrained("models", max_concurrency=1, async_init=True) as model:
     messages = [{"role": "user", "content": "What is the capital of France?"}]
     result = model.generate(
         messages,
@@ -30,12 +30,12 @@ LanguageModel.from_pretrained(
     *,
     runtime=None,
     max_concurrency=1,
-    async_init=False,
+    async_init=True,
     video_decode_workers=None,
 )
 ```
 
-- `LanguageModel.from_pretrained(...)`: Loads the model with optional `Runtime`, `max_concurrency` (`1..64`), `async_init`, and `video_decode_workers` (default `min(2, max_concurrency)`).
+- `LanguageModel.from_pretrained(...)`: Loads the model with optional `Runtime`, `max_concurrency` (`1..64`), `async_init` (default `True`; pass `async_init=False` to disable), and `video_decode_workers` (default `min(2, max_concurrency)`).
 - `model.generate(messages, ...)` / `model.generate_stream(messages, ...)`: Synchronous and streaming text/image/video generation.
 - `model.inspect_video(path) -> dict`: Fast container probe (`<20 ms`, no pixel decode) returning `format`, `codec`, `width`, `height`, `fps`, `duration_s`, `frame_count`, `has_audio`, `size_bytes`, `keyframes`.
 - `model.preprocess_video(path, *, video_options=None, include_frames=False) -> VideoPreprocessResult`: Native video planning and decoding without running ViT/LM, returning `frame_indices`, `frame_timestamps_s`, `frame_count`, `visual_units`, `estimated_video_tokens`, `statistics`, and (when `include_frames=True`) RGB8 `numpy.ndarray` frames sized to the matched aspect-ratio bucket (`448×448`, `512×384`, `384×512`, `576×320`, or `320×576`).

@@ -10,7 +10,7 @@ On the device, from the Demo root, after [Install](../README.md#1-install) and [
 ```bash
 sh openai/start.sh --model-dir models             # API + Web page (default)
 sh openai/start.sh --model-dir models --no-web    # API only
-sh openai/start.sh --model-dir models --max-concurrency 4 --async-init
+sh openai/start.sh --model-dir models --max-concurrency 4
 ```
 
 Leave it running. In a second terminal on the device, enter the Demo root, activate the environment and call it with curl:
@@ -129,7 +129,7 @@ python openai/examples/python/01_text_chat.py
 
 ## Startup options & system prompt
 
-- **`--async-init`** (default: off): Passes `async_init=True` when opening the model to accelerate multi-shard NPU context initialization on supported SoCs.
+- **`--async-init` / `--no-async-init`** (default: on): Passes `async_init=True` by default when opening the model to accelerate multi-shard NPU context initialization on supported SoCs; pass `--no-async-init` to disable.
 - **System prompt**: The default system prompt is `""` (empty string). Supply a leading `system` / `developer` message (Chat Completions) or `instructions` (Responses API) on the first turn to customize it; template control tokens are rejected with `HTTP 400`.
 
 ## Limits

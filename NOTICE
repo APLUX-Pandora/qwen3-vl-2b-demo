@@ -12,6 +12,10 @@ nlohmann JSON, Copyright (c) Niels Lohmann. MIT license; complete text in LICENS
 
 OpenSSL 3 crypto is statically linked in `libqwen3_vl.so`. Its applicable license and notices are in LICENSES/OpenSSL.txt.
 
+Bundled FFmpeg 6.1.2 minimal LGPL shared libraries (`sdk/lib/ffmpeg/libavutil.so.58`, `sdk/lib/ffmpeg/libswscale.so.7`, `sdk/lib/ffmpeg/libavcodec.so.60`, and `sdk/lib/ffmpeg/libavformat.so.60`) are built from unmodified upstream FFmpeg source and distributed under LGPL-2.1-or-later (see `sdk/lib/ffmpeg/LGPL-2.1.txt` and `sdk/lib/ffmpeg/NOTICE.txt`). They are loaded dynamically via `dlopen()` and may be replaced with any ABI-compatible LGPL FFmpeg 6.1 build in-place or via `PANDORA_VIDEO_FFMPEG_DIR`.
+
+`stb_image.h` (single-header image decoder) is public domain / MIT licensed (Sean Barrett).
+
 Qualcomm QNN / Genie runtime components are distributed under their respective vendor terms (see `sdk/lib/qnn248/LICENSE.pdf` and `sdk/lib/qnn248/QNN_NOTICE.txt`).
 
 The tokenizer statically linked in `libqwen3_vl.so` is built from Hugging Face `tokenizers` (Rust crate `tokenizers`, Apache-2.0 — see LICENSES/Apache-2.0.txt) together with its open-source dependencies (`serde`, `serde_json`, `rayon`, and `memmap2` under Apache-2.0 / MIT; `openai-harmony` under Apache-2.0; and `onig` / Oniguruma under MIT / BSD-2-Clause).
