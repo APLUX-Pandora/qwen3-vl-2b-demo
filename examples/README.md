@@ -4,7 +4,7 @@
 
 | Example | What it shows |
 | --- | --- |
-| [python/01_text_chat.py](python/01_text_chat.py) | Streaming text chat (with optional `--async-init`) |
+| [python/01_text_chat.py](python/01_text_chat.py) | Streaming text chat (with `--async-init` / `--no-async-init`) |
 | [python/02_image_chat.py](python/02_image_chat.py) | Image understanding with 3-layer DeepStack injection |
 | [python/04_video_chat.py](python/04_video_chat.py) | Video understanding, `inspect_video`, `preprocess_video`, `count_tokens`, and time-sliced `video_options` |
 | [python/05_multi_turn.py](python/05_multi_turn.py) | Multi-turn `DynamicCache` reuse, `save()` / `DynamicCache.load()`, `cache.query()`, and `cache.reset()` |
@@ -27,7 +27,7 @@ python examples/python/01_text_chat.py
 
 | Option | Default | Effect |
 | --- | --- | --- |
-| `--async-init` | off | Enable multi-shard accelerated loading (`async_init=True`) |
+| `--async-init` / `--no-async-init` | on | Enable or disable multi-shard accelerated loading (`async_init=True` by default) |
 
 Example output:
 
