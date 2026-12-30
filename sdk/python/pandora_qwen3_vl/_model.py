@@ -78,11 +78,15 @@ def _normalize_messages(messages: Any) -> list[dict[str, Any]]:
         if role == "tool" and msg.get("tool_call_id") is not None:
             entry["tool_call_id"] = str(msg["tool_call_id"])
         if tool_calls is not None:
+            if not isinstance(tool_calls, (list, tuple)):
+                raise InputError("message 'tool_calls' must be a list or None")
             norm_tcs = []
             for tc in tool_calls:
                 if isinstance(tc, Mapping):
                     if "function" in tc and isinstance(tc["function"], Mapping):
-                        norm_tcs.append(dict(tc))
+                        cp = dict(tc)
+                        cp["function"] = dict(tc["function"])
+                        norm_tcs.append(cp)
                     elif "name" in tc:
                         norm_tcs.append({
                             "id": str(tc.get("id") or ""),
@@ -133,6 +137,7 @@ def _build_request_dict(
     presence_penalty: float | None = None,
     frequency_penalty: float | None = None,
     seed: int | None = None,
+    prefill_error_threshold: int | None = None,
     thinking: bool = False,
     return_audio: bool = False,
     video_options: Mapping[str, Any] | None = None,
@@ -175,17 +180,19 @@ def _build_request_dict(
         payload["frequency_penalty"] = frequency_penalty
     if seed is not None:
         payload["seed"] = seed
+    if prefill_error_threshold is not None:
+        if type(prefill_error_threshold) is not int or prefill_error_threshold < 0 or prefill_error_threshold > 99:
+            raise InputError("prefill_error_threshold must be an integer between 0 and 99")
+        payload["prefill_error_threshold"] = prefill_error_threshold
     if video_options is not None:
         payload["video_options"] = dict(video_options)
     if tools is not None:
         if not isinstance(tools, (list, tuple)):
-            raise InputError("tools must be a list of tool definitions or None")
+            raise InputError("tools must be a list or None")
         payload["tools"] = list(tools)
     if tool_choice is not None:
         payload["tool_choice"] = dict(tool_choice) if isinstance(tool_choice, Mapping) else tool_choice
     if parallel_tool_calls is not None:
-        if not isinstance(parallel_tool_calls, bool):
-            raise InputError("parallel_tool_calls must be a bool or None")
         payload["parallel_tool_calls"] = parallel_tool_calls
     if response_format is not None:
         if not isinstance(response_format, Mapping):
@@ -198,12 +205,9 @@ class GenerationStream:
     """Managed streaming iterator returned by LanguageModel.generate_stream()."""
 
     def __init__(self, model: "LanguageModel", req_handle: ctypes.c_void_p,
-                 delta_queue: "queue.Queue[str | None]", cb_ref: Any) -> None:
+                 delta_queue: "queue.Queue[dict[str, Any] | None]", cb_ref: Any) -> None:
         self._model = model
         self._req: ctypes.c_void_p | None = req_handle
-        self._req_lock = threading.Lock()
-        self._finishing = False
-        self._done_event = threading.Event()
         self._queue = delta_queue
         self._cb_ref = cb_ref  # keep ctypes callback alive until request finishes
         self._text = ""
@@ -233,19 +237,11 @@ class GenerationStream:
         return self._result
 
     def _finish(self) -> None:
-        with self._req_lock:
-            if self._req is None or self._finishing:
-                already_finishing = self._finishing
-                req = None
-            else:
-                self._finishing = True
-                already_finishing = False
-                req = self._req
-        if req is None:
-            if already_finishing:
-                self._done_event.wait()
+        if self._req is None:
             self._model._unregister_stream(self)
             return
+        req = self._req
+        self._req = None
         out = ctypes.c_void_p()
         try:
             st = self._model._lib.qwen3_vl_request_wait(req, ctypes.byref(out))
@@ -276,13 +272,8 @@ class GenerationStream:
             self._error = exc
             raise
         finally:
-            with self._req_lock:
-                req_to_destroy = self._req
-                self._req = None
-                if req_to_destroy is not None:
-                    self._model._lib.qwen3_vl_request_destroy(req_to_destroy)
+            self._model._lib.qwen3_vl_request_destroy(req)
             self._cb_ref = None
-            self._done_event.set()
             self._model._unregister_stream(self)
 
     def __iter__(self) -> Iterator[GenerationUpdate]:
@@ -295,29 +286,25 @@ class GenerationStream:
             item = self._queue.get()
             if item is None:
                 break
-            if isinstance(item, dict):
-                ev_type = item.get("type")
-                if ev_type == "text_delta":
-                    delta = item.get("delta", "")
-                    if delta:
-                        self._text += delta
-                        yield GenerationUpdate(delta=delta, text=self._text, finish_reason=None)
-                elif ev_type == "tool_call_delta":
-                    tc_delta = {
-                        "index": item.get("index", 0),
-                        "id": item.get("id", ""),
-                        "name": item.get("name", ""),
-                        "arguments": item.get("arguments", ""),
-                    }
-                    yield GenerationUpdate(
-                        delta="",
-                        text=self._text,
-                        tool_call_deltas=(_freeze(tc_delta),),
-                        finish_reason=None,
-                    )
-            else:
-                self._text += item
-                yield GenerationUpdate(delta=item, text=self._text, finish_reason=None)
+            ev_type = item.get("type")
+            if ev_type == "text_delta":
+                delta = item.get("delta", "")
+                if delta:
+                    self._text += delta
+                    yield GenerationUpdate(delta=delta, text=self._text, finish_reason=None)
+            elif ev_type == "tool_call_delta":
+                tc_delta = {
+                    "index": item.get("index", 0),
+                    "id": item.get("id", ""),
+                    "name": item.get("name", ""),
+                    "arguments": item.get("arguments", ""),
+                }
+                yield GenerationUpdate(
+                    delta="",
+                    text=self._text,
+                    tool_call_deltas=(_freeze(tc_delta),),
+                    finish_reason=None,
+                )
         self._finish()
         if self._result is None:
             if self._error is not None:
@@ -330,20 +317,20 @@ class GenerationStream:
         )
 
     def cancel(self) -> None:
-        with self._req_lock:
-            if self._req is not None:
-                self._model._lib.qwen3_vl_request_cancel(self._req)
+        if self._req is not None:
+            self._model._lib.qwen3_vl_request_cancel(self._req)
 
     def close(self) -> None:
         if self._closed:
             return
         self._closed = True
         try:
-            self.cancel()
-            try:
-                self._finish()
-            except Exception:
-                pass
+            if self._req is not None:
+                self._model._lib.qwen3_vl_request_cancel(self._req)
+                try:
+                    self._finish()
+                except Exception:
+                    pass
         finally:
             self._model._unregister_stream(self)
 
@@ -361,79 +348,129 @@ class GenerationStream:
 
 
 class LanguageModel:
-    """Pandora Qwen3-VL-2B LanguageModel supporting text, images, video, and multi-request concurrency."""
+    """Pandora Qwen3-VL-2B LanguageModel (PNPU backend: text, image, video, tool calling, concurrency)."""
 
     def __init__(
         self,
-        model_dir: str | os.PathLike[str],
+        model_file: str | os.PathLike[str],
         *,
+        mmproj_file: str | os.PathLike[str] | None = None,
+        context_length: int | str = "auto",
+        kv_cache_type: str = "auto",
+        max_image_tokens: int | str = "auto",
+        max_video_tokens: int | str = "auto",
         runtime: Any = None,
         max_concurrency: int = 1,
         async_init: bool = True,
+        load_threads: int = 3,
         video_decode_workers: int | None = None,
     ) -> None:
         from ._runtime import Runtime
         if runtime is not None and not isinstance(runtime, Runtime):
-            raise TypeError("runtime must be a pandora_runtime.Runtime or None")
+            raise InputError("runtime must be a Runtime or None")
+        if not isinstance(model_file, (str, os.PathLike)) or not os.fspath(model_file):
+            raise InputError("model_file must be a non-empty path to an encrypted .pnpu model")
+        if mmproj_file is not None and (not isinstance(mmproj_file, (str, os.PathLike)) or not os.fspath(mmproj_file)):
+            raise InputError("mmproj_file must be a non-empty path or None")
         if isinstance(max_concurrency, bool) or not isinstance(max_concurrency, int) or max_concurrency < 1:
             raise InputError("max_concurrency must be a positive integer")
         if not isinstance(async_init, bool):
             raise InputError("async_init must be a bool")
+        if isinstance(load_threads, bool) or not isinstance(load_threads, int) or load_threads < 1:
+            raise InputError("load_threads must be a positive integer")
+        if isinstance(context_length, str):
+            if context_length != "auto":
+                raise InputError("context_length must be 'auto' or an integer >= 512")
+        elif isinstance(context_length, bool) or not isinstance(context_length, int) or context_length < 512:
+            raise InputError("context_length must be 'auto' or an integer >= 512")
+        if not isinstance(kv_cache_type, str) or kv_cache_type not in ("auto", "f16", "q8_0"):
+            raise InputError("kv_cache_type must be 'auto', 'f16', or 'q8_0'")
+        if max_image_tokens != "auto":
+            if isinstance(max_image_tokens, bool) or not isinstance(max_image_tokens, int) or not (64 <= max_image_tokens <= 4096):
+                raise InputError("max_image_tokens must be 'auto' or an integer in [64, 4096]")
+        if max_video_tokens != "auto":
+            if isinstance(max_video_tokens, bool) or not isinstance(max_video_tokens, int) or not (128 <= max_video_tokens <= 4096):
+                raise InputError("max_video_tokens must be 'auto' or an integer in [128, 4096]")
+
+        # Reject incompatible Runtime backend options if caller constructed one externally
+        rt_kind = getattr(runtime, "_backend_kind", None) if runtime is not None else None
+        if runtime is not None and rt_kind is not None and rt_kind != "pnpu":
+            raise UnsupportedFeatureError("Incompatible Runtime backend options; use PnpuOptions for this SDK")
 
         self._lib = load_library()
         opts: dict[str, Any] = {
+            "model_file": os.fspath(model_file),
             "max_concurrency": max_concurrency,
             "async_init": async_init,
+            "load_threads": load_threads,
+            "context_length": context_length,
+            "kv_cache_type": kv_cache_type,
+            "max_image_tokens": max_image_tokens,
+            "max_video_tokens": max_video_tokens,
         }
+        if mmproj_file is not None:
+            opts["mmproj_file"] = os.fspath(mmproj_file)
         if video_decode_workers is not None:
             if isinstance(video_decode_workers, bool) or not isinstance(video_decode_workers, int) or video_decode_workers < 1:
                 raise InputError("video_decode_workers must be a positive integer")
             opts["video_decode_workers"] = video_decode_workers
 
-        h = ctypes.c_void_p()
-        if runtime is None:
+        handle = ctypes.c_void_p()
+        model_path_b = os.fspath(model_file).encode("utf-8")
+        opts_b = json.dumps(opts).encode("utf-8")
+        if runtime is not None:
+            rt_handle = runtime._native_handle()
             st = self._lib.qwen3_vl_model_open_with_runtime(
-                os.fspath(model_dir).encode("utf-8"),
-                json.dumps(opts).encode("utf-8"),
-                None,
-                ctypes.byref(h),
+                model_path_b, opts_b, rt_handle, ctypes.byref(handle)
             )
         else:
-            with runtime.borrow_handle() as rt_handle:
-                st = self._lib.qwen3_vl_model_open_with_runtime(
-                    os.fspath(model_dir).encode("utf-8"),
-                    json.dumps(opts).encode("utf-8"),
-                    rt_handle,
-                    ctypes.byref(h),
-                )
+            st = self._lib.qwen3_vl_model_open(model_path_b, opts_b, ctypes.byref(handle))
         raise_for_status(st, last_error(self._lib))
-        self._handle: ctypes.c_void_p | None = h
+
+        self._handle: ctypes.c_void_p | None = handle
+        self._runtime = runtime
         self._closed = False
         self._caches_lock = threading.Lock()
         self._live_caches: set[DynamicCache] = set()
         self._streams_lock = threading.Lock()
         self._live_streams: set[GenerationStream] = set()
 
-        qout = ctypes.c_void_p()
-        st = self._lib.qwen3_vl_model_query(self._handle, ctypes.byref(qout))
-        raise_for_status(st, last_error(self._lib))
-        self._capabilities = _freeze(json.loads(consume_json_string(self._lib, qout)))
+        out = ctypes.c_void_p()
+        st_q = self._lib.qwen3_vl_model_query(self._handle, ctypes.byref(out))
+        if st_q != 0:
+            err = last_error(self._lib)
+            self._lib.qwen3_vl_model_close(self._handle)
+            self._handle = None
+            raise_for_status(st_q, err)
+        self._capabilities = _freeze(json.loads(consume_json_string(self._lib, out)))
 
     @classmethod
     def from_pretrained(
         cls,
-        model_dir: str | os.PathLike[str],
+        model_file: str | os.PathLike[str],
         *,
+        mmproj_file: str | os.PathLike[str] | None = None,
+        context_length: int | str = "auto",
+        kv_cache_type: str = "auto",
+        max_image_tokens: int | str = "auto",
+        max_video_tokens: int | str = "auto",
         runtime: Any = None,
         max_concurrency: int = 1,
         async_init: bool = True,
+        load_threads: int = 3,
         video_decode_workers: int | None = None,
     ) -> "LanguageModel":
         return cls(
-            model_dir,
+            model_file,
+            mmproj_file=mmproj_file,
+            context_length=context_length,
+            kv_cache_type=kv_cache_type,
+            max_image_tokens=max_image_tokens,
+            max_video_tokens=max_video_tokens,
             runtime=runtime,
             max_concurrency=max_concurrency,
             async_init=async_init,
+            load_threads=load_threads,
             video_decode_workers=video_decode_workers,
         )
 
@@ -590,6 +627,7 @@ class LanguageModel:
         presence_penalty: float | None = None,
         frequency_penalty: float | None = None,
         seed: int | None = None,
+        prefill_error_threshold: int | None = None,
         thinking: bool = False,
         return_audio: bool = False,
         past_key_values: DynamicCache | None = None,
@@ -606,6 +644,10 @@ class LanguageModel:
                 raise InputError("past_key_values must be a DynamicCache or None")
             cache_h = past_key_values._bind(self)
 
+        if prefill_error_threshold is not None:
+            if type(prefill_error_threshold) is not int or prefill_error_threshold < 0 or prefill_error_threshold > 99:
+                raise InputError("prefill_error_threshold must be an integer between 0 and 99")
+
         payload = _build_request_dict(
             messages,
             max_new_tokens=max_new_tokens,
@@ -617,6 +659,7 @@ class LanguageModel:
             presence_penalty=presence_penalty,
             frequency_penalty=frequency_penalty,
             seed=seed,
+            prefill_error_threshold=prefill_error_threshold,
             thinking=thinking,
             return_audio=return_audio,
             video_options=video_options,
@@ -626,7 +669,7 @@ class LanguageModel:
             response_format=response_format,
         )
 
-        delta_q: queue.Queue[Any] = queue.Queue()
+        delta_q: queue.Queue[dict[str, Any] | None] = queue.Queue()
 
         def _on_event(raw_ptr: bytes, size: int, _ud: int) -> int:
             if size > 0 and raw_ptr:
@@ -663,6 +706,7 @@ class LanguageModel:
         presence_penalty: float | None = None,
         frequency_penalty: float | None = None,
         seed: int | None = None,
+        prefill_error_threshold: int | None = None,
         thinking: bool = False,
         return_audio: bool = False,
         past_key_values: DynamicCache | None = None,
@@ -683,6 +727,7 @@ class LanguageModel:
             presence_penalty=presence_penalty,
             frequency_penalty=frequency_penalty,
             seed=seed,
+            prefill_error_threshold=prefill_error_threshold,
             thinking=thinking,
             return_audio=return_audio,
             past_key_values=past_key_values,
@@ -703,8 +748,9 @@ class LanguageModel:
             if self._live_streams:
                 raise BusyError("Close all active GenerationStream instances before model.close()")
         with self._caches_lock:
-            if self._live_caches:
-                raise BusyError("Close all DynamicCache instances before model.close()")
+            live_c = list(self._live_caches)
+        for c in live_c:
+            c.close()
         self._closed = True
         if self._handle is not None:
             self._lib.qwen3_vl_model_close(self._handle)

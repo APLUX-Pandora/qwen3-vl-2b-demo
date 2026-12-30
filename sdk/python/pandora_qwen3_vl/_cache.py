@@ -47,9 +47,9 @@ class DynamicCache:
                 "logical_history_tokens": 0,
                 "system_tokens": 0,
                 "turn_tokens": [],
-                "context_capacity": None,
-                "context_usable_tokens": None,
-                "remaining_tokens": None,
+                "context_capacity": 8192,
+                "context_usable_tokens": 8190,
+                "remaining_tokens": 8190,
                 "valid": True,
             }
         self._model._ensure_open()

@@ -2,64 +2,64 @@
 
 ## Device requirements
 
-- A compatible Linux device with Aidlux LMS (`sudo lms check` returns true), drivers, DSP firmware and BSP/FastRPC support.
-- Python 3.10–3.12 in the Demo environment (see [Install](../README.md#1-install)).
-- The SDK includes its QNN runtime libraries. Do not install QNN separately or set QNN paths.
-- Linux AArch64 host with at least 6 GB free RAM for 4-stream GStreamer or multi-concurrency inference.
+- Compatible Qualcomm Linux aarch64 device (Ubuntu 22.04 / 24.04 / 26.04) with DSP firmware and FastRPC support.
+- Active Aidlux LMS license (`sudo lms check` returns `true`).
+- Python 3.10–3.12 with `huggingface_hub>=1.0,<2`.
 
 ## Targets
 
-Pick the folder for your device's SoC (`/sys/devices/soc0/soc_id`):
+A single encrypted PNPU model package (`targets/pnpu/`) runs across all supported Qualcomm SoCs below (not supported on QCS6490):
 
-| SoC | Target folder | SoC ID |
+| SoC | Target folder | Architecture |
 | --- | --- | --- |
-| QCS8550 | `qcs8550_qnn248` | 603 |
-| QCS9075 | `qcs9075_qnn248` | 676 |
-| QCS8625 | `qcs8625_qnn248` | 702 |
-| QCS8275 | `qcs8275_qnn248` | 675 |
+| QCS8550 | `targets/pnpu` | v73+ |
+| QCS9075 (IQ9) | `targets/pnpu` | v73+ |
+| QCS8625 | `targets/pnpu` | v75+ |
+| QCS8275 (IQ8) | `targets/pnpu` | v75+ |
 
 ## Download
 
-From the Demo root, in the activated environment, download the shared resources once and then one target:
+For a private repository, sign in first with `hf auth login`.
 
 ```bash
-hf download APLUX-Pandora/Qwen3-VL-2B --local-dir models --exclude "targets/*" --exclude "media/*" --exclude README.md --exclude .gitattributes
-hf download APLUX-Pandora/Qwen3-VL-2B --local-dir models --include "targets/<target-folder>/*"
+hf download APLUX-Pandora/Qwen3-VL-2B --local-dir models \
+  --include "targets/pnpu/Qwen3-VL-2B-Instruct-Q4_K_M.pnpu" \
+  --include "targets/pnpu/mmproj-Qwen3-VL-2B-Instruct-Q8_0.pnpu"
 ```
 
-Run `hf auth login` first if the repository is private. Keep one target per model folder: to switch devices, move the old `targets/` folder out or download into a new folder.
+Or download the faster, smaller `Q4_0` language model instead of `Q4_K_M`:
+
+```bash
+hf download APLUX-Pandora/Qwen3-VL-2B --local-dir models \
+  --include "targets/pnpu/Qwen3-VL-2B-Instruct-Q4_0.pnpu" \
+  --include "targets/pnpu/mmproj-Qwen3-VL-2B-Instruct-Q8_0.pnpu"
+```
+
+| File | Quantization | Size | Purpose |
+| --- | --- | --- | --- |
+| `targets/pnpu/Qwen3-VL-2B-Instruct-Q4_K_M.pnpu` | `Q4_K_M` (recommended) | ~1.03 GiB | Main language model (recommended) |
+| `targets/pnpu/Qwen3-VL-2B-Instruct-Q4_0.pnpu` | `Q4_0` (faster, smaller) | ~0.99 GiB | Faster, smaller language model alternative |
+| `targets/pnpu/mmproj-Qwen3-VL-2B-Instruct-Q8_0.pnpu` | `Q8_0` | ~424 MiB | Vision projector for image and video inputs (optional for text-only use) |
 
 ## Folder layout
 
-After the download, `models/` looks like this:
-
 ```text
 models/
-├── models.json
-├── NOTICE
-├── LICENSES/
-├── embedding.bin
-├── tokenizer.json
-├── prefix/
-│   └── kv-cache.primary.qnn-htp
-├── bucket_aux_inputs/
-│   ├── square/
-│   ├── landscape_4_3/
-│   ├── portrait_3_4/
-│   ├── landscape_16_9/
-│   └── portrait_9_16/
 └── targets/
-    └── <target-folder>/
-        ├── vision.bin.aidem
-        └── decoder.bin.aidem
+    └── pnpu/
+        ├── Qwen3-VL-2B-Instruct-Q4_K_M.pnpu   # recommended LM
+        ├── Qwen3-VL-2B-Instruct-Q4_0.pnpu     # optional LM (faster, smaller)
+        └── mmproj-Qwen3-VL-2B-Instruct-Q8_0.pnpu
 ```
 
-The SDK reads `models.json`, checks that the shared resources and one complete target are present, and reports what is missing. `hf download` verifies each large file's checksum.
+## PNPU backend
+
+- Pass explicit `.pnpu` paths directly to `LanguageModel.from_pretrained(model_file, mmproj_file=...)` or CLI flags `--model-file` / `--mmproj-file`.
+- The production SDK accepts only fully encrypted `.pnpu` packages verified against live Aidlux LMS authorization; unencrypted or tampered files are rejected on load.
+- For text-only workloads, you may omit `mmproj_file` to reduce memory usage and startup time.
 
 ## Troubleshooting
 
-| Message or symptom | What to do |
-| --- | --- |
-| Missing or incompatible target folder | Verify `/sys/devices/soc0/soc_id` and download the matching target folder from [Targets](#targets). |
-| Aidlux LMS activation check fails | Run `sudo lms check` and ask your device administrator to activate LMS before loading the model. |
-| Port already in use (`7860`, `8081`, or `8554`) | Stop any previous server instance or pass `--port` / `--rtsp-port` with an unused port. |
+- **Authorization error on load**: run `sudo lms check` and confirm the device license is active.
+- **Missing file error**: verify both `.pnpu` files exist under `models/targets/pnpu/` and re-run `hf download` if incomplete.
+- **Context length exceeded**: lower `max_frames` in `video_options` or call `model.count_tokens(...)` before inference.

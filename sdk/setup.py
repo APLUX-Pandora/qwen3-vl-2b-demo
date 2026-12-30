@@ -27,9 +27,9 @@ class Build(build_py):
         ffmpeg_dir = assets / "ffmpeg"
         if ffmpeg_dir.is_dir() and not ffmpeg_dir.is_symlink():
             shutil.copytree(ffmpeg_dir, dst / "ffmpeg", dirs_exist_ok=True)
-        runtime = assets / "qnn248"
-        if runtime.is_dir() and not runtime.is_symlink():
-            shutil.copytree(runtime, dst / "qnn248", dirs_exist_ok=True)
+        pnpu_dir = assets / "pnpu"
+        if pnpu_dir.is_dir() and not pnpu_dir.is_symlink():
+            shutil.copytree(pnpu_dir, dst / "pnpu", dirs_exist_ok=True, symlinks=True)
 
 
 class Binary(Distribution):

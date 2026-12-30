@@ -1,126 +1,132 @@
 # Python API
 
-`pandora_qwen3_vl` — Multimodal text, image, and video generation on Qualcomm HTP (8192-token Multi-CL context, 5-bucket aspect-ratio ViT, 3-layer DeepStack, and multi-concurrency) with native video preprocessing.
+`pandora_qwen3_vl` · Multimodal Python SDK for Qwen3-VL-2B on PNPU.
 
 ## Quick start
 
 ```python
 from pandora_qwen3_vl import LanguageModel
 
-with LanguageModel.from_pretrained("models", max_concurrency=1, async_init=True) as model:
-    messages = [{"role": "user", "content": "What is the capital of France?"}]
+with LanguageModel.from_pretrained(
+    "models/targets/pnpu/Qwen3-VL-2B-Instruct-Q4_K_M.pnpu",
+    mmproj_file="models/targets/pnpu/mmproj-Qwen3-VL-2B-Instruct-Q8_0.pnpu",
+) as model:
     result = model.generate(
-        messages,
-        max_new_tokens=64,
+        [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "image", "image": "samples/images/sample_frame.png"},
+                    {"type": "text", "text": "Describe what is happening in this image concisely."},
+                ],
+            }
+        ],
+        max_new_tokens=96,
         do_sample=True,
-        temperature=1.0,
-        top_p=1.0,
-        top_k=40,
+        temperature=0.7,
+        top_p=0.8,
+        top_k=20,
         repetition_penalty=1.0,
-        presence_penalty=2.0,
+        presence_penalty=1.5,
     )
     print(result.text)
 ```
 
 ## API overview
 
-```python
-LanguageModel.from_pretrained(
-    model_dir,
-    *,
-    runtime=None,
-    max_concurrency=1,
-    async_init=True,
-    video_decode_workers=None,
-)
-```
-
-- `LanguageModel.from_pretrained(...)`: Loads the model with optional `Runtime`, `max_concurrency` (`1..64`), `async_init` (default `True`; pass `async_init=False` to disable), and `video_decode_workers` (default `min(2, max_concurrency)`).
-- `model.generate(messages, ...)` / `model.generate_stream(messages, ...)`: Synchronous and streaming text/image/video generation.
-- `model.inspect_video(path) -> dict`: Fast container probe (`<20 ms`, no pixel decode) returning `format`, `codec`, `width`, `height`, `fps`, `duration_s`, `frame_count`, `has_audio`, `size_bytes`, `keyframes`.
-- `model.preprocess_video(path, *, video_options=None, include_frames=False) -> VideoPreprocessResult`: Native video planning and decoding without running ViT/LM, returning `frame_indices`, `frame_timestamps_s`, `frame_count`, `visual_units`, `estimated_video_tokens`, `statistics`, and (when `include_frames=True`) RGB8 `numpy.ndarray` frames sized to the matched aspect-ratio bucket (`448×448`, `512×384`, `384×512`, `576×320`, or `320×576`).
-- `model.count_tokens(messages, *, video_options=None, past_key_values=None, max_new_tokens=None, tools=None, tool_choice=None, parallel_tool_calls=None, response_format=None) -> dict`: Computes exact `input_tokens` (including tool definitions when `tools` is supplied), `video_frames`, `video_tokens`, and `fits` without decoding pixels.
+| Symbol | Purpose |
+| --- | --- |
+| `LanguageModel.from_pretrained(model_file, *, mmproj_file=None, ...)` | Load encrypted `.pnpu` model and optional vision projector |
+| `model.generate(messages, *, ...)` | Synchronous generation returning `GenerationResult` |
+| `model.generate_stream(messages, *, ...)` | Streaming generation returning `GenerationStream` context manager |
+| `model.count_tokens(messages, *, ...)` | Exact prompt/media token budget estimation without pixel decode or cache mutation |
+| `model.inspect_video(path)` | Fast video container probe (`< 20 ms`, no pixel decode) |
+| `model.preprocess_video(path, *, video_options=None, include_frames=False)` | Standalone frame planning & decoding returning `VideoPreprocessResult` |
+| `model.capabilities` | Read-only capability dictionary |
+| `DynamicCache()` | Explicit multi-turn KV cache (`query()`, `reset()`, `save(path)`, `DynamicCache.load(path, model)`, `close()`) |
+| `Runtime`, `CpuOptions`, `PnpuOptions` | Hardware affinity, NPU device, and performance mode settings (see [Runtime API](RUNTIME_API.md)) |
 
 ## Parameters
 
-### Generation parameters
+### `LanguageModel.from_pretrained`
 
-- **SDK defaults (when omitted or `None`)**: Universal Pandora LM greedy defaults — `do_sample=False`, `temperature=1.0`, `top_p=1.0`, `top_k=0`, `repetition_penalty=1.0`, `presence_penalty=0.0`, `frequency_penalty=0.0`, `seed=42`, and unlimited output length (`max_new_tokens=None`). Passing explicit `temperature`, `top_p`, or `top_k` without `do_sample=True` raises `InputError`. Supported parameters: `do_sample`, `temperature`, `top_p`, `top_k`, `repetition_penalty`, `presence_penalty`, `frequency_penalty`, `seed`, `max_new_tokens`, `tools`, `tool_choice`, `parallel_tool_calls`, `response_format`.
-- **Official recommended sampling (Qwen3-VL-2B-Instruct)**: Source: `Qwen/Qwen3-VL-2B-Instruct` `README.md` (*Generation Hyperparameters*) + `generation_config.json` (recorded in `models.json` under `recommended_generation`). Pass these explicitly in your application — multimodal (image/video) examples and GStreamer demos use the **VL** (`default`) preset, pure-text examples use the **Text-only** (`text`) preset, and the Web UI switches between them automatically by active session modality:
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `model_file` | `str \| PathLike` | required | Path to encrypted LM `.pnpu` file |
+| `mmproj_file` | `str \| PathLike \| None` | `None` | Path to encrypted vision projector `.pnpu` file (required for image/video inputs) |
+| `context_length` | `int \| "auto"` | `"auto"` | Context length (`"auto"` = `8192`, range `512..train_ctx`) |
+| `kv_cache_type` | `"auto" \| "q8_0" \| "f16"` | `"auto"` | KV cache precision (`"auto"` resolves to `"q8_0"`) |
+| `max_image_tokens` | `int \| "auto"` | `"auto"` | Max visual tokens per image (`"auto"` = `1024`, range `64..4096`) |
+| `max_video_tokens` | `int \| "auto"` | `"auto"` | Max visual tokens per video (`"auto"` = `1500`, range `128..4096`, `<= context_length - 512`) |
+| `runtime` | `Runtime \| None` | `None` | Optional shared `Runtime` (invalid type raises `InputError`) |
+| `max_concurrency` | `int` | `1` | Maximum concurrent requests sharing one model instance (`1..64`) |
+| `async_init` | `bool` | `True` | Enable parallel initialization on load |
+| `load_threads` | `int` | `3` | Parallel initialization thread count when `async_init=True` (`>= 1`) |
+| `video_decode_workers` | `int \| None` | `None` | Optional host CPU video decode worker count (`>= 1`) |
 
-| Mode | `do_sample` | `temperature` | `top_p` | `top_k` | `repetition_penalty` | `presence_penalty` |
+### `generate` and `generate_stream`
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `messages` | `list[dict]` | required | Chat messages (`system`, `user`, `assistant`, `tool`). Multimodal `content` is a list of `{"type": "text"\|"image"\|"video", ...}` parts. |
+| `max_new_tokens` | `int \| None` | `None` | Output token cap (`None` = unlimited up to context window) |
+| `do_sample` | `bool \| None` | `None` | `False` (default when omitted) = deterministic greedy; `True` = sampling |
+| `temperature` | `float \| None` | `None` | Sampling temperature (requires `do_sample=True` if explicitly set) |
+| `top_p` | `float \| None` | `None` | Nucleus sampling threshold (requires `do_sample=True` if explicitly set) |
+| `top_k` | `int \| None` | `None` | Top-k sampling limit (requires `do_sample=True` if explicitly set) |
+| `repetition_penalty` | `float \| None` | `None` | Repetition penalty (`> 0`, `1.0` = disabled) |
+| `presence_penalty` | `float \| None` | `None` | OpenAI-style presence penalty (`-2.0..2.0`, `0.0` = disabled) |
+| `frequency_penalty` | `float \| None` | `None` | OpenAI-style frequency penalty (`-2.0..2.0`, `0.0` = disabled) |
+| `seed` | `int \| None` | `None` | RNG seed (`None` = `42`) |
+| `prefill_error_threshold` | `int \| None` | `None` | Per-request integer percentage `0..99` controlling adaptive high-precision prefill compensation (`None`/`0` = full-speed default; `10` or `20` recommended for high-precision OCR/reasoning). Stateless per request; reported in `statistics["prefill_error_threshold"]`. |
+| `past_key_values` | `DynamicCache \| None` | `None` | Multi-turn KV cache. Follow-up turns on an active cache must pass only the new user or tool message. |
+| `video_options` | `dict \| None` | `None` | Video frame sampling options; see [Video options](../docs/VIDEO_OPTIONS.md) |
+| `tools` | `list[dict] \| None` | `None` | OpenAI-format function tool definitions |
+| `tool_choice` | `str \| dict \| None` | `None` | `"auto"`, `"none"`, `"required"`, or `{"type": "function", "function": {"name": "..."}}` |
+| `parallel_tool_calls` | `bool \| None` | `None` | Allow multiple tool calls in one turn |
+| `response_format` | `dict \| None` | `None` | `{"type": "text"}`, `{"type": "json_object"}`, or `{"type": "json_schema", "json_schema": {"name": "...", "schema": {...}}}` |
+
+Recommended sampling profiles (from `models.json`, sourced from `Qwen/Qwen3-VL-2B-Instruct` README and `generation_config.json`):
+
+| Profile | `do_sample` | `temperature` | `top_p` | `top_k` | `repetition_penalty` | `presence_penalty` |
 | --- | --- | --- | --- | --- | --- | --- |
-| Vision-Language (VL, `default`) | `True` | `0.7` | `0.8` | `20` | `1.0` | `1.5` |
-| Text-only (`text`) | `True` | `1.0` | `1.0` | `40` | `1.0` | `2.0` |
+| `default` (Vision-Language) | `True` | `0.7` | `0.8` | `20` | `1.0` | `1.5` |
+| `text` (Text-only) | `True` | `1.0` | `1.0` | `40` | `1.0` | `2.0` |
 
-### System prompt
-
-- **Default**: `""` (empty string; exposed via `model.capabilities["default_system_prompt"]`). When no `system` message is supplied on the first turn, the prompt starts directly with the user turn.
-- **Customization**: A leading `{"role": "system", "content": "..."}` (or `"developer"`) message is only accepted on the first turn of a conversation; leading/trailing whitespace is trimmed and template control tokens (e.g. `<|im_start|>`, `<|im_end|>`) are rejected with `InputError`.
-
-### Video input & `video_options`
-
-```python
-messages = [
-    {
-        "role": "user",
-        "content": [
-            {"type": "video", "video": "samples/videos/home_security_nvr.mp4"},
-            {"type": "text", "text": "Describe the main activity in this video."},
-        ],
-    }
-]
-result = model.generate(messages)
-```
-
-Supported containers: `.mp4`, `.mov` (up to 256 MiB, 1 video per message). Qwen3-VL-2B automatically selects the closest aspect-ratio bucket (`448×448`, `512×384`, `384×512`, `576×320`, or `320×576`) and packs every 2 sampled frames into 1 `T=2` ViT unit (`180`–`196` visual tokens + 3 DeepStack tensors).
-
-Pass `video_options` to `generate()`, `generate_stream()`, `count_tokens()`, or `preprocess_video()` (or override per-item via `{"type": "video", "video": path, "video_options": {...}}`):
-
-| Key | Type | Default (`cl8192`) | Valid range / rule |
-| --- | --- | --- | --- |
-| `mode` | `str \| None` | `"frames"` | Only `"frames"` is supported; other values (e.g. `"codec"`) raise `UnsupportedFeatureError`. |
-| `sampling` | `str \| None` | `"fps"` | `"fps"`, `"uniform"`, or `"keyframes"`. |
-| `fps` | `float \| None` | `1.0` | `(0, 30]`. Cannot be combined explicitly with `sampling="uniform"` (`InputError`). |
-| `max_frames` | `int \| None` | `16` | `2..64`. 16 frames = 8 ViT calls = `1440`–`1568` tokens (leaving `>6500` tokens in `cl8192`). Odd counts are aligned to `T=2`. |
-| `min_frames` | `int \| None` | `2` | `2..max_frames`. Guarantees at least 2 frames for short clips. |
-| `start_s` | `float \| None` | `None` (`0.0`) | `>= 0` and `< duration_s`. Slice start time in seconds. |
-| `end_s` | `float \| None` | `None` (end) | `> start_s`. Slice end time in seconds. |
-
-Parameters belonging to Mage-VL Codec mode (`target_canvases`, `group_size`, `images_per_group`) raise `UnsupportedFeatureError`. Every call is stateless with respect to `video_options`.
-
-### Tool calling & structured output
-
-`model.capabilities` advertises `tools: True`, `parallel_tool_calls: True`, `tool_format: "qwen3"`, and `response_format: ["text", "json_object", "json_schema"]`.
-
-| Parameter | Type | Default | Behavior |
-| --- | --- | --- | --- |
-| `tools` | `list[dict] \| None` | `None` | OpenAI-compatible function tool definitions (`[{"type": "function", "function": {"name", "description", "parameters"}}]`). |
-| `tool_choice` | `str \| dict \| None` | `"auto"` | `"auto"`, `"none"`, `"required"`, or `{"type": "function", "function": {"name": "..."}}`. |
-| `parallel_tool_calls` | `bool` | `True` | When `False`, grammar-constrained decoding stops immediately after the first tool call. |
-| `response_format` | `dict \| None` | `None` | `{"type": "text"}`, `{"type": "json_object"}`, or `{"type": "json_schema", "json_schema": {"name": "...", "schema": {...}}}` (grammar-constrained JSON output). |
-
-- **Tool responses**: Pass tool execution results back in subsequent turns with `{"role": "tool", "tool_call_id": call["id"], "content": "..."}`. When using a `DynamicCache`, a `finish_reason == "tool_calls"` turn commits its KV state so the follow-up `role="tool"` turn reuses the prefix cache (`cached_tokens > 0`).
-- **Results**: `GenerationResult.tool_calls` returns a tuple of flat mappings `[{"id": str, "name": str, "arguments": str}]` (empty when no tool was called) with `finish_reason == "tool_calls"`. `GenerationUpdate.tool_call_deltas` yields streaming deltas `[{"index", "id", "name", "arguments"}]`.
+Default system prompt is `""` (empty). Passing `system` on a follow-up turn of an active `DynamicCache` raises `InputError`.
 
 ## Results and cleanup
 
-`generate()` returns a `GenerationResult` with `.text`, `.thinking`, `.tool_calls`, `.audio`, `.finish_reason`, and `.statistics` (including `lm_ttft_ms`, `prefill_ms`, `decode_ms`, `prefill_tokens_per_second`, `decode_tokens_per_second`, `video_preprocess_ms`, `vision_host_ms`, `vision_ms`, `context_tokens`, `generated_tokens`, and `total_native_request_ms`).
+### `GenerationResult`
+
+- `text`: generated assistant text
+- `thinking`: `""` (Qwen3-VL-2B-Instruct is non-thinking)
+- `audio`: `None`
+- `tool_calls`: tuple of `{"id", "name", "arguments"}` mappings when tools are invoked
+- `finish_reason`: `"stop"`, `"tool_calls"`, `"length"`, or `"cancelled"`
+- `statistics`: read-only dict with `context_tokens`, `new_prefill_tokens`, `cached_tokens`, `generated_tokens`, `lm_ttft_ms`, `decode_tokens_per_second`, `vision_ms`, `video_preprocess_ms`, `total_native_request_ms`, and `prefill_error_threshold`
 
 ### Errors
 
-`InputError` reports invalid message structures, media paths, or out-of-range `video_options`. `UnsupportedFeatureError` reports unsupported capabilities or incompatible options. `BusyError`, `ClosedError`, and `InferenceError` report slot contention, closed handles, and backend failures.
+All SDK exceptions inherit from `GenerationError` and expose a read-only `category` attribute:
+
+| Exception | `category` | Meaning |
+| --- | --- | --- |
+| `InputError` | `"input"` | Invalid argument, malformed message, or `code="context_length_exceeded"` |
+| `UnsupportedFeatureError` | `"unsupported"` | Requested capability or option is not supported |
+| `BusyError` | `"busy"` | Active stream or in-use cache blocks the operation |
+| `ClosedError` | `"closed"` | Model, stream, or cache is already closed |
+| `ResourceError` | `"resource"` | Memory or I/O allocation failure |
+| `AuthorizationError` | `"authorization"` | Aidlux LMS activation check failed |
+| `BackendError` | `"backend"` | Native NPU execution failure |
+| `InferenceError` | `"internal"` | Unexpected internal error |
 
 ### Lifecycle
 
-Always release models and caches with context managers (`with LanguageModel.from_pretrained(...) as model:`) or `.close()`. Models and caches are process-local and must not be reused across `fork()`.
+Use `with LanguageModel.from_pretrained(...) as model:`. Close active streams before closing the model; idle `DynamicCache` instances bound to the model are closed automatically when the model closes.
 
 ## Advanced
 
-### Multi-turn KV cache (`DynamicCache`)
-
-- `cache.query()`: Returns `turns`, `system_tokens`, `turn_tokens`, `logical_history_tokens`, `context_capacity`, `context_usable_tokens`, `remaining_tokens`, `valid`.
-- `cache.reset()`: Clears the KV cache immediately (and recovers `valid=False` caches) without affecting other concurrent slots.
-- `cache.save(dir_path)` / `DynamicCache.load(dir_path, model)`: Persists and restores KV state + metadata atomically to disk (works under both `max_concurrency=1` and `max_concurrency >= 2`).
-
-See also: [Video Preprocessing Options (`VIDEO_OPTIONS.md`)](../docs/VIDEO_OPTIONS.md) and [Runtime API](RUNTIME_API.md).
+- **Context budget & reset**: call `cache.query()` to inspect `turns`, `system_tokens`, `turn_tokens`, `logical_history_tokens`, and `remaining_tokens`; call `cache.reset()` to clear KV state immediately.
+- **KV snapshots**: `cache.save(dir_path)` persists KV state to disk; `DynamicCache.load(dir_path, model)` restores it onto a compatible model instance.
+- **Concurrency**: set `max_concurrency=2` (or higher) to serve concurrent text/image/video requests with isolated `DynamicCache` sessions.

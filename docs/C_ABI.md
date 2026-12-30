@@ -1,68 +1,110 @@
 # C ABI
 
-`sdk/include/qwen3_vl.h` · `sdk/lib/libqwen3_vl.so` · Multimodal text, image, and video inference on Qualcomm HTP.
+`include/qwen3_vl.h` · Native C99 interface to the statically merged PNPU library `libqwen3_vl.so` (version `2.0.0`).
 
 ## Build and link
 
-First install the shipped Pandora Runtime wheel into your Python environment (required to provide `libpandora_runtime.so.5`):
+Install the shared Pandora Runtime wheel first so `libpandora_runtime.so.5` is available:
 
 ```bash
 python -m pip install sdk/wheels/pandora_runtime-*.whl
 ```
 
-From the Demo root, compile against the shipped header and library; the library carries its QNN runtime:
+Compile and link against `sdk/include/qwen3_vl.h` and `sdk/lib/libqwen3_vl.so`:
 
 ```bash
-runtime_dir=$(python -c "import pathlib,pandora_runtime; print(pathlib.Path(pandora_runtime.__file__).parent)")
-cc -std=c99 -I sdk/include your_app.c -L sdk/lib -L"$runtime_dir" -Wl,--no-as-needed -l:libpandora_runtime.so.5 -Wl,--as-needed -Wl,-rpath,"$runtime_dir" -lqwen3_vl -Wl,-rpath,'$ORIGIN/sdk/lib' -o your_app
+RT_LIB_DIR=$(python -c 'import pandora_runtime, pathlib; print(pathlib.Path(pandora_runtime.__file__).resolve().parent)')
+gcc -std=c99 -O2 app.c \
+  -Isdk/include \
+  -Lsdk/lib -lqwen3_vl \
+  -Wl,-rpath,'$ORIGIN/sdk/lib':"$RT_LIB_DIR" \
+  -o app
 ```
+
+`sdk/lib/libqwen3_vl.so` statically merges the host PNPU engine and dynamically locates DSP kernels in `sdk/lib/pnpu/` and optional LGPL FFmpeg libraries in `sdk/lib/ffmpeg/`.
 
 ## Lifecycle
 
-```text
-qwen3_vl_model_open -> qwen3_vl_cache_create -> qwen3_vl_request_submit -> qwen3_vl_request_wait -> qwen3_vl_request_destroy -> qwen3_vl_cache_destroy -> qwen3_vl_model_close
-```
+1. Optionally create a `pandora_runtime_t` via `pandora_runtime.h`.
+2. Open a model with `qwen3_vl_model_open` or `qwen3_vl_model_open_with_runtime`.
+3. Optionally create `qwen3_vl_cache_t` handles for multi-turn KV reuse.
+4. Submit generation requests with `qwen3_vl_request_submit` or `qwen3_vl_request_submit_v2`, wait with `qwen3_vl_request_wait`, and destroy with `qwen3_vl_request_destroy`.
+5. Destroy caches, close the model (`qwen3_vl_model_close`), and destroy any caller-owned runtime.
 
 ## Functions
 
-| Function | Purpose | Returns |
-| --- | --- | --- |
-| `qwen3_vl_model_open(model_dir, options_json, &model)` | Open model with default Runtime (`max_concurrency`, `async_init` default `true`, `video_decode_workers`) | `qwen3_vl_status_t` |
-| `qwen3_vl_model_open_with_runtime(model_dir, options_json, runtime, &model)` | Open model bound to an explicit `pandora_runtime_t*` handle (or `NULL` for default) | `qwen3_vl_status_t` |
-| `qwen3_vl_last_error()` | Return thread-local diagnostic message for the last failed call | `const char*` |
-| `qwen3_vl_model_query(model, &caps_json)` | Query capabilities JSON (`video_preprocessing`, `max_concurrency`, `cache_snapshot`) | `qwen3_vl_status_t` |
-| `qwen3_vl_model_close(model)` | Release model resources | `void` |
-| `qwen3_vl_inspect_video(model, video_path, &meta_json)` | Probe MP4/MOV metadata without pixel decoding | `qwen3_vl_status_t` |
-| `qwen3_vl_preprocess_video(model, video_path, video_options_json, include_frames, &meta_json, &rgb_buf, &rgb_bytes)` | Decode planned RGB8 frames via the native video decoder | `qwen3_vl_status_t` |
-| `qwen3_vl_count_tokens(model, cache, request_json, &plan_json)` | Compute exact prompt + visual token budget | `qwen3_vl_status_t` |
-| `qwen3_vl_cache_create` / `qwen3_vl_cache_destroy` | Create / destroy a `DynamicCache` KV lease | `qwen3_vl_status_t` / `void` |
-| `qwen3_vl_cache_query` / `qwen3_vl_cache_reset` | Query `system_tokens`/`turn_tokens` or reset KV cache | `qwen3_vl_status_t` |
-| `qwen3_vl_cache_save` / `qwen3_vl_cache_load` | Save / restore atomic KV snapshot directory | `qwen3_vl_status_t` |
-| `qwen3_vl_request_submit` / `qwen3_vl_request_submit_v2` / `qwen3_vl_request_wait` / `qwen3_vl_request_cancel` / `qwen3_vl_request_destroy` | Async streaming inference (`_v2` adds structured `qwen3_vl_event_cb` for `text_delta` / `reasoning_delta` / `tool_call_delta`; K=1 & K>=2) | `qwen3_vl_status_t` / `void` |
-| `qwen3_vl_free_string` / `qwen3_vl_free_buffer` | Free library-allocated strings and frame buffers | `void` |
+| Function | Description |
+| --- | --- |
+| `qwen3_vl_last_error()` | Return thread-local error message string (never NULL) |
+| `qwen3_vl_free_string(str)` | Free JSON strings allocated by the SDK |
+| `qwen3_vl_free_buffer(ptr)` | Free raw RGB frame buffers returned by `qwen3_vl_preprocess_video` |
+| `qwen3_vl_model_open(model_file, options_json, out_model)` | Open encrypted `.pnpu` model with default Runtime |
+| `qwen3_vl_model_open_with_runtime(model_file, options_json, runtime, out_model)` | Open encrypted `.pnpu` model with explicit `pandora_runtime_t` |
+| `qwen3_vl_model_close(model)` | Close model and release NPU/host resources |
+| `qwen3_vl_model_query(model, out_json)` | Return model capabilities JSON |
+| `qwen3_vl_inspect_video(model, video_path, out_json)` | Probe video container metadata (`< 20 ms`, no pixel decode) |
+| `qwen3_vl_preprocess_video(model, video_path, video_options_json, include_frames, out_meta_json, out_rgb_frames, out_rgb_bytes)` | Plan and decode video frames without running inference |
+| `qwen3_vl_count_tokens(model, cache, request_json, out_json)` | Compute exact prompt and media token counts without mutating cache |
+| `qwen3_vl_cache_create(model, out_cache)` | Create a `DynamicCache` bound to `model` |
+| `qwen3_vl_cache_destroy(cache)` | Destroy a `DynamicCache` |
+| `qwen3_vl_cache_query(cache, out_json)` | Query turns, token counts, and validity |
+| `qwen3_vl_cache_reset(cache)` | Clear KV state immediately |
+| `qwen3_vl_cache_save(cache, dir_path, out_json)` | Save KV cache snapshot to a new directory |
+| `qwen3_vl_cache_load(model, dir_path, out_cache, out_json)` | Restore a saved KV snapshot onto `model` |
+| `qwen3_vl_request_submit(model, cache, request_json, on_token, user_data, out_request)` | Submit streaming text request |
+| `qwen3_vl_request_submit_v2(model, cache, request_json, on_event, user_data, out_request)` | Submit streaming structured-event request (supports tools and `response_format`) |
+| `qwen3_vl_request_cancel(request)` | Request cancellation of an in-flight generation |
+| `qwen3_vl_request_wait(request, out_result_json)` | Wait for completion and receive result JSON |
+| `qwen3_vl_request_destroy(request)` | Release request handle (waits for completion if still active) |
 
-**System prompt:** The default system prompt is `""` (empty string; reported in `qwen3_vl_model_query` as `default_system_prompt`). To customize it, pass a leading `{"role": "system", "content": "..."}` (or `"developer"`) entry in the `messages` array of `request_json` on the first turn of a conversation. Leading/trailing whitespace is trimmed and template control tokens are rejected with `QWEN3_VL_ERR_INPUT`.
+`options_json` supports `model_file`, `mmproj_file`, `context_length` (`"auto"` = `8192`), `kv_cache_type` (`"auto"` = `"q8_0"` / `"f16"`), `max_image_tokens` (`"auto"` = `1024`), `max_video_tokens` (`"auto"` = `1500`), `max_concurrency` (`1`), `async_init` (`true`), `load_threads` (`3`), and `video_decode_workers`.
 
-**Tool calling & structured output:** `request_json` optionally accepts `tools`, `tool_choice` (`"auto"` / `"none"` / `"required"` / function selector), `parallel_tool_calls` (`bool`), and `response_format` (`text` / `json_object` / `json_schema`). `messages` accepts `role="tool"` entries and `assistant.tool_calls` (both flat and OpenAI-nested formats). Use `qwen3_vl_request_submit_v2` with `qwen3_vl_event_cb` to receive structured `tool_call_delta` JSON events during streaming; `out_result_json` includes `"tool_calls"` and `"finish_reason": "tool_calls"`, and `qwen3_vl_count_tokens` accounts for tool definition tokens. The legacy `qwen3_vl_request_submit` entry point remains backward-compatible.
+`request_json` supports `messages`, `video_options`, `max_new_tokens`, `do_sample`, `temperature`, `top_p`, `top_k`, `repetition_penalty`, `presence_penalty`, `frequency_penalty`, `seed`, `prefill_error_threshold` (`0..99`, default `0`), `tools`, `tool_choice`, `parallel_tool_calls`, and `response_format`.
 
 ## Error codes
 
-| Code | Meaning | What the caller should do |
+| Code | Value | Meaning |
 | --- | --- | --- |
-| `QWEN3_VL_OK` (0) | Success | Continue normally |
-| `QWEN3_VL_ERR_INPUT` (1) | Invalid argument, malformed JSON, out-of-range `video_options`, or `context_length_exceeded` | Fix request inputs or reduce frame budget |
-| `QWEN3_VL_ERR_UNSUPPORTED` (2) | Unsupported feature or model-incompatible `video_options` key | Remove unsupported parameter |
-| `QWEN3_VL_ERR_BUSY` (3) | Cache or all concurrency slots busy | Wait for in-flight request to finish or retry |
-| `QWEN3_VL_ERR_CLOSED` (4) | Model or cache already closed | Re-open before issuing new calls |
-| `QWEN3_VL_ERR_RESOURCE` (5) | Allocation or I/O failure | Free memory / verify file paths and permissions |
-| `QWEN3_VL_ERR_AUTH` (6) | LMS / AIDEM authorization failure | Verify `sudo lms check` |
-| `QWEN3_VL_ERR_BACKEND` (7) | QNN / Genie backend error | Check device NPU availability and model target |
-| `QWEN3_VL_ERR_INTERNAL` (8) | Unexpected server/library error | Inspect error message and reopen model |
+| `QWEN3_VL_OK` | `0` | Success |
+| `QWEN3_VL_ERR_INPUT` | `1` | Invalid argument, malformed JSON, or context overflow |
+| `QWEN3_VL_ERR_UNSUPPORTED` | `2` | Unsupported option or capability |
+| `QWEN3_VL_ERR_BUSY` | `3` | Resource or cache is busy |
+| `QWEN3_VL_ERR_CLOSED` | `4` | Handle already closed |
+| `QWEN3_VL_ERR_RESOURCE` | `5` | Memory or file I/O failure |
+| `QWEN3_VL_ERR_AUTH` | `6` | Aidlux LMS activation failed |
+| `QWEN3_VL_ERR_BACKEND` | `7` | NPU backend execution error |
+| `QWEN3_VL_ERR_INTERNAL` | `8` | Unexpected internal error |
 
 ## Threads and ownership
 
-Models and caches are process-local. Up to `max_concurrency` concurrent requests may run across separate `DynamicCache` handles; a single cache may serve one active request at a time. Callers own all returned JSON strings and frame buffers and must release them with `qwen3_vl_free_string` / `qwen3_vl_free_buffer`.
+- All returned strings must be freed with `qwen3_vl_free_string`; RGB frame buffers must be freed with `qwen3_vl_free_buffer`.
+- `qwen3_vl_last_error()` is thread-local and valid until the next SDK call on the same thread.
+- Multiple threads may concurrently submit requests to the same `qwen3_vl_model_t` when opened with `max_concurrency >= 2`. A single `qwen3_vl_cache_t` may only serve one active request at a time.
 
 ## Example
 
-See the Python binding in [sdk/python/pandora_qwen3_vl](../sdk/python/pandora_qwen3_vl/) and runnable scripts in [examples/README.md](../examples/README.md).
+```c
+#include "qwen3_vl.h"
+#include <stdio.h>
+
+int main(void) {
+    qwen3_vl_model_t* model = NULL;
+    const char* opts = "{\"mmproj_file\":\"models/targets/pnpu/mmproj-Qwen3-VL-2B-Instruct-Q8_0.pnpu\"}";
+    if (qwen3_vl_model_open("models/targets/pnpu/Qwen3-VL-2B-Instruct-Q4_K_M.pnpu", opts, &model) != QWEN3_VL_OK) {
+        fprintf(stderr, "open failed: %s\n", qwen3_vl_last_error());
+        return 1;
+    }
+    qwen3_vl_request_t* req = NULL;
+    const char* req_json = "{\"messages\":[{\"role\":\"user\",\"content\":\"What is the capital of France?\"}],\"max_new_tokens\":32}";
+    if (qwen3_vl_request_submit(model, NULL, req_json, NULL, NULL, &req) == QWEN3_VL_OK) {
+        char* out = NULL;
+        if (qwen3_vl_request_wait(req, &out) == QWEN3_VL_OK) {
+            printf("%s\n", out);
+            qwen3_vl_free_string(out);
+        }
+        qwen3_vl_request_destroy(req);
+    }
+    qwen3_vl_model_close(model);
+    return 0;
+}
+```

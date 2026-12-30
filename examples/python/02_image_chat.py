@@ -1,20 +1,43 @@
 #!/usr/bin/env python3
-"""Image understanding with DeepStack visual embeddings on Qwen3-VL-2B."""
+"""Image understanding with Qwen3-VL-2B on device (PNPU)."""
+import argparse
 import os
 
 from pandora_qwen3_vl import LanguageModel
 
-MODEL_DIR = os.environ.get("QWEN3_VL_MODEL_DIR", "models")
-IMAGE_PATH = os.environ.get("QWEN3_VL_IMAGE", "samples/images/sample_frame.png")
+DEFAULT_MODEL_FILE = os.environ.get(
+    "QWEN3_VL_PNPU_MODEL",
+    "models/targets/pnpu/Qwen3-VL-2B-Instruct-Q4_K_M.pnpu",
+)
+DEFAULT_MMPROJ_FILE = os.environ.get(
+    "QWEN3_VL_PNPU_MMPROJ",
+    "models/targets/pnpu/mmproj-Qwen3-VL-2B-Instruct-Q8_0.pnpu",
+)
+DEFAULT_IMAGE = os.environ.get("QWEN3_VL_IMAGE", "samples/images/sample_frame.png")
+
+
+def _parse_int_or_auto(value: str) -> int | str:
+    return "auto" if value.strip().lower() == "auto" else int(value)
 
 
 def main() -> None:
-    with LanguageModel.from_pretrained(MODEL_DIR) as model:
+    parser = argparse.ArgumentParser(description="Image understanding with Qwen3-VL-2B (PNPU)")
+    parser.add_argument("--model-file", default=DEFAULT_MODEL_FILE, help="Path to encrypted LM .pnpu file")
+    parser.add_argument("--mmproj-file", default=DEFAULT_MMPROJ_FILE, help="Path to encrypted mmproj .pnpu file")
+    parser.add_argument("--image", default=DEFAULT_IMAGE, help="Image path")
+    parser.add_argument("--max-image-tokens", type=_parse_int_or_auto, default="auto", help="Max image visual tokens ('auto' -> 1024)")
+    args = parser.parse_args()
+
+    with LanguageModel.from_pretrained(
+        args.model_file,
+        mmproj_file=args.mmproj_file,
+        max_image_tokens=args.max_image_tokens,
+    ) as model:
         messages = [
             {
                 "role": "user",
                 "content": [
-                    {"type": "image", "image": IMAGE_PATH},
+                    {"type": "image", "image": args.image},
                     {"type": "text", "text": "Describe what is happening in this image concisely."},
                 ],
             }

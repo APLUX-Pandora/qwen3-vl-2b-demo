@@ -1,4 +1,4 @@
-"""Pandora Qwen3-VL-2B multimodal Python SDK (text, image, video, DeepStack, and multi-concurrency)."""
+"""Pandora Qwen3-VL-2B multimodal Python SDK (PNPU backend)."""
 from ._cache import DynamicCache
 from ._errors import (
     AuthorizationError,
@@ -11,7 +11,7 @@ from ._errors import (
     ResourceError,
     UnsupportedFeatureError,
 )
-from ._runtime import CpuOptions, QnnOptions, Runtime, RuntimeNativeError
+from ._runtime import CpuOptions, PnpuOptions, Runtime, RuntimeNativeError
 from ._model import (
     GenerationResult,
     GenerationUpdate,
@@ -19,11 +19,14 @@ from ._model import (
     VideoPreprocessResult,
 )
 
+__version__ = "2.0.0"
+
 __all__ = [
+    "__version__",
     "LanguageModel",
     "Runtime",
     "CpuOptions",
-    "QnnOptions",
+    "PnpuOptions",
     "RuntimeNativeError",
     "DynamicCache",
     "GenerationResult",

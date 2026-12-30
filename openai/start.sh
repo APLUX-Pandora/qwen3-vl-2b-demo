@@ -1,4 +1,4 @@
-#!/usr/bin/env sh
+#!/bin/sh
 set -eu
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-exec python3 "$ROOT/openai/serve.py" "$@"
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+exec python3 "$SCRIPT_DIR/serve.py" "$@"

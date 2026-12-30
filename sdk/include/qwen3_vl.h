@@ -4,6 +4,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#define QWEN3_VL_VERSION_MAJOR 2
+#define QWEN3_VL_VERSION_MINOR 0
+#define QWEN3_VL_VERSION_PATCH 0
+#define QWEN3_VL_VERSION_STRING "2.0.0"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -18,7 +23,6 @@ typedef struct qwen3_vl_model qwen3_vl_model_t;
 typedef struct qwen3_vl_cache qwen3_vl_cache_t;
 typedef struct qwen3_vl_request qwen3_vl_request_t;
 typedef struct pandora_runtime pandora_runtime_t;
-typedef struct qwen3_vl_stream qwen3_vl_stream_t;
 
 typedef enum qwen3_vl_status {
     QWEN3_VL_OK = 0,
@@ -44,13 +48,25 @@ typedef int (*qwen3_vl_event_cb)(const char* event_json, size_t bytes, void* use
 QWEN3_VL_API const char* qwen3_vl_last_error(void);
 QWEN3_VL_API void qwen3_vl_free_string(char* str);
 
-/* Open/close model. options_json supports:
- *   {"max_concurrency": 1, "async_init": true, "qnn_dir": "...", "video_decode_workers": 2}
+/* Open/close model (PNPU backend).
+ * model_file: path to encrypted .pnpu model file (or NULL when model_file is set in options_json).
+ * options_json supports:
+ *   {
+ *     "model_file": "models/targets/pnpu/Qwen3-VL-2B-Instruct-Q4_K_M.pnpu",
+ *     "mmproj_file": "models/targets/pnpu/mmproj-Qwen3-VL-2B-Instruct-Q8_0.pnpu",
+ *     "context_length": "auto",
+ *     "kv_cache_type": "auto",
+ *     "max_image_tokens": "auto",
+ *     "max_video_tokens": "auto",
+ *     "max_concurrency": 1,
+ *     "async_init": true,
+ *     "load_threads": 3
+ *   }
  */
-QWEN3_VL_API qwen3_vl_status_t qwen3_vl_model_open(const char* model_dir,
+QWEN3_VL_API qwen3_vl_status_t qwen3_vl_model_open(const char* model_file,
                                       const char* options_json,
                                       qwen3_vl_model_t** out_model);
-QWEN3_VL_API qwen3_vl_status_t qwen3_vl_model_open_with_runtime(const char* model_dir,
+QWEN3_VL_API qwen3_vl_status_t qwen3_vl_model_open_with_runtime(const char* model_file,
                                                                 const char* options_json,
                                                                 const pandora_runtime_t* runtime,
                                                                 qwen3_vl_model_t** out_model);
@@ -109,7 +125,8 @@ QWEN3_VL_API qwen3_vl_status_t qwen3_vl_cache_load(qwen3_vl_model_t* model,
  *     "repetition_penalty": 1.0,
  *     "presence_penalty": 0.0,
  *     "frequency_penalty": 0.0,
- *     "seed": 42
+ *     "seed": 42,
+ *     "prefill_error_threshold": 0
  *   }
  */
 QWEN3_VL_API qwen3_vl_status_t qwen3_vl_request_submit(qwen3_vl_model_t* model,
@@ -128,33 +145,6 @@ QWEN3_VL_API qwen3_vl_status_t qwen3_vl_request_submit_v2(qwen3_vl_model_t* mode
 QWEN3_VL_API void qwen3_vl_request_cancel(qwen3_vl_request_t* request);
 QWEN3_VL_API qwen3_vl_status_t qwen3_vl_request_wait(qwen3_vl_request_t* request, char** out_result_json);
 QWEN3_VL_API void qwen3_vl_request_destroy(qwen3_vl_request_t* request);
-
-
-/* ---------------- Streaming incremental VLM session ----------------
- * Designed for live video pipelines (e.g. GStreamer pandoraqwen3vl):
- * frames pushed during an active trigger window run ViT + incremental KV prefill
- * immediately per T=2 pair, so finish() only prefills the short text prompt (~20 tok).
- * pixel_format: 0 = RGB24, 1 = BGR24, 2 = NV12 (y_data/stride + uv_data/uv_stride). */
-QWEN3_VL_API qwen3_vl_status_t qwen3_vl_stream_begin(qwen3_vl_model_t* model,
-                                                     const char* options_json,
-                                                     qwen3_vl_stream_t** out_stream);
-QWEN3_VL_API qwen3_vl_status_t qwen3_vl_stream_push_frame(qwen3_vl_stream_t* stream,
-                                                          const uint8_t* data,
-                                                          int width,
-                                                          int height,
-                                                          int stride,
-                                                          const uint8_t* uv_data,
-                                                          int uv_stride,
-                                                          int pixel_format,
-                                                          double timestamp_s);
-QWEN3_VL_API qwen3_vl_status_t qwen3_vl_stream_finish(qwen3_vl_stream_t* stream,
-                                                      const char* prompt,
-                                                      const char* gen_options_json,
-                                                      qwen3_vl_token_cb on_token,
-                                                      void* user_data,
-                                                      char** out_result_json);
-QWEN3_VL_API void qwen3_vl_stream_abort(qwen3_vl_stream_t* stream);
-QWEN3_VL_API void qwen3_vl_stream_destroy(qwen3_vl_stream_t* stream);
 
 #ifdef __cplusplus
 }
